@@ -1,0 +1,277 @@
+--- a/clients/clients.go
++++ b/clients/clients.go
+@@ -8,8 +8,6 @@
+ 	"fmt"
+ 	"net"
+ 	"net/netip"
+-	"os"
+-	"runtime"
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+@@ -17,7 +15,6 @@
+ 	"time"
+ 
+ 	"github.com/fosrl/newt/bind"
+-	newtDevice "github.com/fosrl/newt/device"
+ 	"github.com/fosrl/newt/holepunch"
+ 	"github.com/fosrl/newt/logger"
+ 	"github.com/fosrl/newt/nativessh"
+@@ -545,6 +542,9 @@
+ }
+ 
+ func (s *WireGuardService) LoadRemoteConfig() error {
++	if policy := s.routedPolicy(); policy != nil {
++		policy.ReplaceAll(nil)
++	}
+ 	if s.stopGetConfig != nil {
+ 		s.stopGetConfig()
+ 		s.stopGetConfig = nil
+@@ -838,6 +838,9 @@
+ // unchanged - e.g. a RewriteTo update), we just rebuild the entire rule set
+ // from scratch on every sync. This guarantees no stale rule can survive.
+ func (s *WireGuardService) syncTargets(desiredTargets []Target) error {
++	if s.replaceRoutedPolicy(desiredTargets) {
++		return nil
++	}
+ 	if s.tnet == nil {
+ 		// Native interface mode - proxy features not available, skip silently
+ 		logger.Debug("Skipping target sync - using native interface (no proxy support)")
+@@ -893,101 +896,15 @@
+ func (s *WireGuardService) ensureWireguardInterface(wgconfig WgConfig) error {
+ 	s.mu.Lock()
+ 
+-	interfaceAddress, tunnelIP, err := normalizeInterfaceAddress(wgconfig.IpAddress)
++	_, tunnelIP, err := normalizeInterfaceAddress(wgconfig.IpAddress)
+ 	if err != nil {
+ 		s.mu.Unlock()
+ 		return err
+ 	}
+ 
+ 	if s.useNativeInterface {
+-		// Create native TUN device
+-		var interfaceName = s.interfaceName
+-		if runtime.GOOS == "darwin" {
+-			interfaceName, err = network.FindUnusedUTUN()
+-			if err != nil {
+-				s.mu.Unlock()
+-				return fmt.Errorf("failed to find unused utun: %v", err)
+-			}
+-		}
+-
+-		s.tun, err = tun.CreateTUN(interfaceName, s.mtu)
+-		if err != nil {
+-			s.mu.Unlock()
+-			return fmt.Errorf("failed to create native TUN device: %v", err)
+-		}
+-
+-		// Get the real interface name (may differ on some platforms)
+-		if realName, err := s.tun.Name(); err == nil {
+-			interfaceName = realName
+-		}
+-
+-		s.TunnelIP = tunnelIP.String()
+-		// s.tnet is nil for native interface - proxy features not available
+-		s.tnet = nil
+-
+-		// Create WireGuard device using the shared bind
+-		s.device = device.NewDevice(s.tun, s.sharedBind, device.NewLogger(
+-			device.LogLevelSilent,
+-			"client-wireguard: ",
+-		))
+-
+-		fileUAPI, err := func() (*os.File, error) {
+-			return newtDevice.UapiOpen(interfaceName)
+-		}()
+-		if err != nil {
+-			logger.Error("UAPI listen error: %v", err)
+-		}
+-
+-		uapiListener, err := newtDevice.UapiListen(interfaceName, fileUAPI)
+-		if err != nil {
+-			logger.Error("Failed to listen on uapi socket: %v", err)
+-			os.Exit(1)
+-		}
+-
+-		go func() {
+-			for {
+-				conn, err := uapiListener.Accept()
+-				if err != nil {
+-
+-					return
+-				}
+-				go s.device.IpcHandle(conn)
+-			}
+-		}()
+-		logger.Info("UAPI listener started")
+-
+-		// Configure WireGuard with private key
+-		config := fmt.Sprintf("private_key=%s", util.FixKey(s.key.String()))
+-
+-		err = s.device.IpcSet(config)
+-		if err != nil {
+-			s.mu.Unlock()
+-			return fmt.Errorf("failed to configure WireGuard device: %v", err)
+-		}
+-
+-		// Bring up the device
+-		err = s.device.Up()
+-		if err != nil {
+-			s.mu.Unlock()
+-			return fmt.Errorf("failed to bring up WireGuard device: %v", err)
+-		}
+-
+-		// Configure the network interface with IP address
+-		if err := network.ConfigureInterface(interfaceName, interfaceAddress, s.mtu); err != nil {
+-			s.mu.Unlock()
+-			return fmt.Errorf("failed to configure interface: %v", err)
+-		}
+-
+-		s.wgTesterServer = wgtester.NewServer("0.0.0.0", s.Port, s.newtId) // TODO: maybe make this the same ip of the wg server?
+-		err = s.wgTesterServer.Start()
+-		if err != nil {
+-			logger.Error("Failed to start WireGuard tester server: %v", err)
+-		}
+-
+-		logger.Info("WireGuard native device created and configured on %s", interfaceName)
+-
+-		s.mu.Unlock()
+-		return nil
++		defer s.mu.Unlock()
++		return s.ensureRoutedInterface(tunnelIP)
+ 	}
+ 
+ 	// Create TUN device and network stack using netstack
+@@ -1135,6 +1052,9 @@
+ }
+ 
+ func (s *WireGuardService) ensureTargets(targets []Target) error {
++	if s.replaceRoutedPolicy(targets) {
++		return nil
++	}
+ 	if s.tnet == nil {
+ 		// Native interface mode - proxy features not available, skip silently
+ 		logger.Debug("Skipping target configuration - using native interface (no proxy support)")
+@@ -1530,16 +1450,23 @@
+ 		return
+ 	}
+ 
+-	if s.tnet == nil {
+-		// Native interface mode - proxy features not available, skip silently
+-		logger.Debug("Skipping add target - using native interface (no proxy support)")
+-		return
+-	}
+-
+ 	// Try to unmarshal as array first
+ 	var targets []Target
+ 	if err := json.Unmarshal(jsonData, &targets); err != nil {
+ 		logger.Warn("Error unmarshaling target data: %v", err)
++		return
++	}
++
++	if policy := s.routedPolicy(); policy != nil {
++		for _, rule := range routedRules(targets) {
++			policy.AddSubnet(rule)
++		}
++		return
++	}
++
++	if s.tnet == nil {
++		// Native interface mode - proxy features not available, skip silently
++		logger.Debug("Skipping add target - using native interface (no proxy support)")
+ 		return
+ 	}
+ 
+@@ -1594,16 +1521,23 @@
+ 		return
+ 	}
+ 
+-	if s.tnet == nil {
+-		// Native interface mode - proxy features not available, skip silently
+-		logger.Debug("Skipping remove target - using native interface (no proxy support)")
+-		return
+-	}
+-
+ 	// Try to unmarshal as array first
+ 	var targets []Target
+ 	if err := json.Unmarshal(jsonData, &targets); err != nil {
+ 		logger.Warn("Error unmarshaling target data: %v", err)
++		return
++	}
++
++	if policy := s.routedPolicy(); policy != nil {
++		for _, rule := range routedRules(targets) {
++			policy.RemoveSubnet(rule.SourcePrefix, rule.DestPrefix, rule.ResourceId)
++		}
++		return
++	}
++
++	if s.tnet == nil {
++		// Native interface mode - proxy features not available, skip silently
++		logger.Debug("Skipping remove target - using native interface (no proxy support)")
+ 		return
+ 	}
+ 
+@@ -1642,16 +1576,26 @@
+ 		return
+ 	}
+ 
+-	if s.tnet == nil {
+-		// Native interface mode - proxy features not available, skip silently
+-		logger.Debug("Skipping update target - using native interface (no proxy support)")
+-		return
+-	}
+-
+ 	// Try to unmarshal as array first
+ 	var requests UpdateTargetRequest
+ 	if err := json.Unmarshal(jsonData, &requests); err != nil {
+ 		logger.Warn("Error unmarshaling target data: %v", err)
++		return
++	}
++
++	if policy := s.routedPolicy(); policy != nil {
++		for _, rule := range routedRules(requests.OldTargets) {
++			policy.RemoveSubnet(rule.SourcePrefix, rule.DestPrefix, rule.ResourceId)
++		}
++		for _, rule := range routedRules(requests.NewTargets) {
++			policy.AddSubnet(rule)
++		}
++		return
++	}
++
++	if s.tnet == nil {
++		// Native interface mode - proxy features not available, skip silently
++		logger.Debug("Skipping update target - using native interface (no proxy support)")
+ 		return
+ 	}
+ 
+--- a/websocket/client.go
++++ b/websocket/client.go
+@@ -46,6 +46,7 @@
+ 	handlersMux       sync.RWMutex
+ 	reconnectInterval time.Duration
+ 	isConnected       bool
++	connectionEpoch   uint64
+ 	reconnectMux      sync.RWMutex
+ 	pingInterval      time.Duration
+ 	pongWait          time.Duration // read deadline window; if no pong/message arrives within it, the connection is considered dead
+@@ -986,9 +987,19 @@
+ 	}
+ }
+ 
++// ConnectionEpoch identifies the current WebSocket session.
++func (c *Client) ConnectionEpoch() (uint64, bool) {
++	c.reconnectMux.RLock()
++	defer c.reconnectMux.RUnlock()
++	return c.connectionEpoch, c.isConnected
++}
++
+ func (c *Client) setConnected(status bool) {
+ 	c.reconnectMux.Lock()
+ 	defer c.reconnectMux.Unlock()
++	if status && !c.isConnected {
++		c.connectionEpoch++
++	}
+ 	c.isConnected = status
+ }
+ 

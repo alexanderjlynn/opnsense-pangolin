@@ -1,0 +1,36 @@
+<form>
+    <field>
+        <id>settings.enabled</id>
+        <label>Enable Pangolin Site</label>
+        <type>checkbox</type>
+    </field>
+    <field>
+        <id>settings.endpoint</id>
+        <label>Pangolin server</label>
+        <type>text</type>
+        <help>Enter the HTTPS URL from the Pangolin Site setup page.</help>
+    </field>
+    <field>
+        <id>settings.siteId</id>
+        <label>Site ID</label>
+        <type>text</type>
+    </field>
+    <field>
+        <id>settings.siteSecret</id>
+        <label>Site secret</label>
+        <type>password</type>
+        <help>Leave blank to keep the saved secret.</help>
+    </field>
+    <field>
+        <id>settings.clientNetwork</id>
+        <label>Client IPv4 network</label>
+        <type>text</type>
+        <help>Enter the Pangolin client address pool in CIDR notation. Choose a pool that does not overlap existing routes or attached networks.</help>
+    </field>
+    <field>
+        <id>settings.mtu</id>
+        <label>Tunnel MTU</label>
+        <type>text</type>
+        <advanced>true</advanced>
+    </field>
+</form>

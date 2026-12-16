@@ -1,0 +1,80 @@
+#!/bin/sh
+# PROVIDE: pangolin
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+
+set -eu
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+
+runtime=/var/run/pangolin
+pidfile="$runtime/supervisor.pid"
+
+running()
+{
+    pgrep -L -F "$pidfile" -x daemon >/dev/null 2>&1
+}
+
+start()
+{
+    if running; then
+        return 0
+    fi
+    umask 077
+    install -d -m 0700 "$runtime"
+    rm -f "$runtime/healthy" "$runtime/site.json"
+    status=0
+    OPNSENSE_PANGOLIN_CLIENTS=$(/usr/local/opnsense/scripts/Pangolin/render.php) || status=$?
+    case "$status" in
+        0) ;;
+        3) return 0 ;;
+        *) logger -t pangolin 'Pangolin settings are incomplete or invalid.'; return 1 ;;
+    esac
+    export OPNSENSE_PANGOLIN_CLIENTS
+    export XDG_CONFIG_HOME="$runtime"
+    /usr/sbin/daemon -r -R 5 -P "$pidfile" -S -T pangolin \
+        /usr/local/opnsense/scripts/Pangolin/run.sh
+}
+
+stop()
+{
+    if running; then
+        pkill -TERM -L -F "$pidfile" -x daemon || ! running
+        attempts=0
+        while running; do
+            attempts=$((attempts + 1))
+            if [ "$attempts" -ge 15 ]; then
+                logger -t pangolin 'Timed out stopping the Pangolin service.'
+                return 1
+            fi
+            sleep 1
+        done
+    fi
+    rm -f "$runtime/site.json" "$runtime/healthy"
+}
+
+case "${1:-}" in
+    start|stop|apply)
+        exec /usr/bin/lockf -kt 20 /var/run/pangolin.lock "$0" "_$1"
+        ;;
+    _start) start ;;
+    _stop) stop ;;
+    _apply) stop && start ;;
+    status)
+        if running; then
+            echo 'Pangolin is running'
+        else
+            echo 'Pangolin is not running'
+        fi
+        ;;
+    tunnel)
+        if ! running; then
+            echo stopped
+        elif [ -f "$runtime/healthy" ] && /sbin/ifconfig pangolin0 inet 2>/dev/null | grep -q 'inet '; then
+            echo up
+        else
+            echo waiting
+        fi
+        ;;
+    *) exit 64 ;;
+esac

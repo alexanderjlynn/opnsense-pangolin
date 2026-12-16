@@ -1,0 +1,2 @@
+Pangolin site connector for OPNsense on FreeBSD aarch64. Exposes a
+Pangolin-managed WireGuard TUN as an assignable OPNsense interface.

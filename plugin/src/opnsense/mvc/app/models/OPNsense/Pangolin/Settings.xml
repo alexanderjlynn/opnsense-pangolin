@@ -1,0 +1,34 @@
+<model>
+    <mount>//OPNsense/pangolin</mount>
+    <description>Pangolin site settings</description>
+    <version>1.0.0</version>
+    <items>
+        <enabled type="BooleanField">
+            <Default>0</Default>
+            <Required>Y</Required>
+        </enabled>
+        <endpoint type="TextField">
+            <Mask>~\Ahttps://(?:[A-Za-z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5})?/?\z~</Mask>
+            <ValidationMessage>Enter an HTTPS origin for Pangolin.</ValidationMessage>
+        </endpoint>
+        <siteId type="TextField">
+            <Mask>~\A[A-Za-z0-9_-]{1,128}\z~</Mask>
+            <ValidationMessage>Enter the Site ID from Pangolin.</ValidationMessage>
+        </siteId>
+        <siteSecret type="TextField">
+            <Mask>~\A[A-Za-z0-9_+/=-]{1,512}\z~</Mask>
+            <ValidationMessage>Enter the Site Secret from Pangolin.</ValidationMessage>
+        </siteSecret>
+        <clientNetwork type="NetworkField">
+            <NetMaskRequired>Y</NetMaskRequired>
+            <AddressFamily>ipv4</AddressFamily>
+            <Strict>Y</Strict>
+        </clientNetwork>
+        <mtu type="IntegerField">
+            <Default>1280</Default>
+            <Required>Y</Required>
+            <MinimumValue>1280</MinimumValue>
+            <MaximumValue>1500</MaximumValue>
+        </mtu>
+    </items>
+</model>

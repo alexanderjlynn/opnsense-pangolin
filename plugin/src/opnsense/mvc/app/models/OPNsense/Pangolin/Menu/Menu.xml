@@ -1,0 +1,7 @@
+<menu>
+    <VPN>
+        <Pangolin cssClass="fa fa-lock fa-fw">
+            <Settings order="10" url="/ui/pangolin/settings"/>
+        </Pangolin>
+    </VPN>
+</menu>
