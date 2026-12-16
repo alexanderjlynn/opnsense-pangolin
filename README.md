@@ -75,7 +75,9 @@ The tunnel status reports whether the service is running and the interface has a
 
 The v0.1.8 boot-test changes cover boot diagnostics, USB storage discovery timing, and sysctl collection. The OPNsense plugin interfaces and package ABI match v0.1.4.
 
-The exact v0.1.4 image passed package install and removal, WebGUI settings and service controls, `pangolin0` assignment, packet policy tests, and TUN route creation and teardown in an ARM64 VM. The checksummed v0.1.8 boot-test image passed the native packet-policy and TUN route tests in a second ARM64 VM. Live Site enrollment and direct and relayed client-to-LAN traffic against Pangolin 1.28.3 remain to be verified.
+The exact v0.1.4 image passed package install and removal, WebGUI settings and service controls, `pangolin0` assignment, packet policy tests, and TUN route creation and teardown in an ARM64 VM. The checksummed v0.1.8 boot-test image passed the native packet-policy and TUN route tests in a second ARM64 VM. On v0.1.8, pkg verified the public catalog signature and downloaded the package from GitHub Pages. OPNsense listed the package in both Firmware tables and installed it through the GUI. The ARM base mirror stalled in that VM, so the GUI test isolated the Pangolin feed. An actual signed upgrade from `0.1` to `0.1.0_1` preserved saved settings and restarted the enabled service.
+
+Live Site enrollment and direct and relayed client-to-LAN traffic against Pangolin 1.28.3 remain to be verified.
 
 ## Validation plan
 
